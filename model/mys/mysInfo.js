@@ -163,9 +163,9 @@ export default class MysInfo {
   }
 
   /**
-   * 获取ck绑定uid
-   * @param e
-   * @returns {Promise<boolean|*>}
+   * 获取 CK 绑定的 UID，并记录已发出的绑定提示。
+   * @param {object} e 消息事件
+   * @returns {Promise<string|number|false>} 绑定的 UID，查询失败时返回 false
    */
   static async getSelfUid(e) {
     let { msg = "", at = "" } = e
@@ -176,8 +176,9 @@ export default class MysInfo {
     const game = e?.game || (e?.isSr ? "sr" : "gs")
 
     if (!selfUser.hasCk) {
-      if (e.noTips !== true) {
-        e.reply(
+      if (e.noTips !== true && !e._isReplyed) {
+        e._isReplyed = true
+        await e.reply(
           ["尚未绑定Cookie", segment.button([{ text: "Cookie帮助", callback: "#Cookie帮助" }])],
           false,
           { at: selfUser.qq },
