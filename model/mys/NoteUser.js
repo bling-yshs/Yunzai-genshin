@@ -390,13 +390,9 @@ export default class NoteUser extends BaseModel {
         if (status === 0 || status === 1) {
           // status为1时无法查询天赋，但仍可查询角色，保留CK
           await mysUser.initCache()
-        } else if (status === 2) {
-          // status为2时无法查询角色，删除ck cache
-          // 因仍能查询体力，故保留ck记录不直接删除
-          await mysUser.del()
-        } else if (status === 3) {
-          // status为3时CK完全失效，用户删除此CK
-          await this.delCk(ltuid)
+        } else {
+          // status为2无法查询角色、3完全失效（含验证码）：只移出查询池，不删除账号、SToken 和自动签到设置
+          await mysUser.disableAll()
         }
       }
       ret.push({

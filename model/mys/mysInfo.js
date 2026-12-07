@@ -461,6 +461,7 @@ export default class MysInfo {
           if (this.ckInfo.uid) {
             // mhy-plugin 已尝试用 SToken 自动刷新，仍失效时只提示重新扫码，不删除账号
             logger.mark(`[ck失效][uid:${this.uid}][qq:${this.userId}]`)
+            await this.ckUser?.disableAll()
             throw new MysCodeError(
               res.retcode,
               [`UID:${this.ckInfo.uid}，米游社登录已失效，请重新 #扫码登录`, this.mysButton],

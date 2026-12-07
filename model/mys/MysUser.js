@@ -208,7 +208,7 @@ export default class MysUser extends BaseModel {
   static async checkCkStatus(ck) {
     let uids = []
     let err = (msg, status = 2) => {
-      msg = msg + "\n请退出米游社并重新登录后，再次获取CK"
+      msg = msg + "\n请重新 #扫码登录"
       return {
         status,
         msg,
@@ -490,6 +490,11 @@ export default class MysUser extends BaseModel {
     let cache = this.getCache(game)
     await cache.zDel(tables.detail, this.ltuid)
     logger.mark(`[标记无效ck][game:${game}, ltuid:${this.ltuid}`)
+  }
+
+  /** 从所有游戏的查询池移除失效CK，保留账号记录，重新登录后由 initCache 恢复 */
+  async disableAll() {
+    await MysUtil.eachGame(game => this.disable(game))
   }
 
   //
