@@ -6,6 +6,7 @@ import path from "node:path"
 import common from "../../../lib/common/common.js"
 import gsCfg from "./gsCfg.js"
 import { Character, Weapon } from "#miao.models"
+import { resolveAccount } from "../../mhy-plugin/api.js"
 import { pathToFileURL } from "node:url"
 
 const poolFile = path.join(
@@ -22,6 +23,20 @@ const poolDetail = fs.existsSync(poolFile)
   : []
 
 export default class GachaLog extends base {
+  /**
+   * 根据当前游戏和更新抽卡记录所需的账号凭据生成提示。
+   * @param {object} e 消息事件
+   * @returns {Promise<string>} 获取抽卡记录的操作提示
+   */
+  static async loginTip(e) {
+    if (e.isSr) return "请发送星铁抽卡记录链接"
+    const userId = String(e.mainUserId || e.originalUserId || e.user_id)
+    const account = await resolveAccount(userId, "gs")
+    return account?.ck && account.stoken && account.ck_valid !== false
+      ? "请发送 #更新抽卡记录"
+      : "请先发送 #扫码登录，登录成功后再发送 #更新抽卡记录"
+  }
+
   constructor(e) {
     super(e)
     this.model = "gachaLog"
@@ -523,7 +538,8 @@ export default class GachaLog extends base {
       })
     }
     if (!data.length) {
-      await this.e.reply(`暂无${overview ? "" : name + "池"}抽卡记录\n${sr ? "*" : "#"}记录帮助，查看配置说明`, false, { at: true })
+      const tip = await GachaLog.loginTip(this.e)
+      await this.e.reply(`暂无${overview ? "" : name + "池"}抽卡记录\n${tip}`, false, { at: true })
       return false
     }
     return {
@@ -540,20 +556,15 @@ export default class GachaLog extends base {
     }
   }
 
+  /**
+   * 查找可用的抽卡存档，缺少存档时提示获取方式。
+   * @returns {Promise<string|number|false>} 游戏 UID 或 false
+   */
   async getUid() {
-    if (!fs.existsSync(this.path)) {
-      this.e.reply(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, {
-        at: true,
-      })
-      return false
-    }
-
-    let logs = fs.readdirSync(this.path)
-
+    const logs = fs.existsSync(this.path) ? fs.readdirSync(this.path) : []
     if (lodash.isEmpty(logs)) {
-      this.e.reply(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, {
-        at: true,
-      })
+      const tip = await GachaLog.loginTip(this.e)
+      await this.e.reply(`暂无抽卡记录\n${tip}`, false, { at: true })
       return false
     }
 
@@ -586,6 +597,7 @@ export default class GachaLog extends base {
       })
     }
     if (uidArr.length <= 0) {
+      await this.e.reply(`暂无抽卡记录\n${await GachaLog.loginTip(this.e)}`, false, { at: true })
       return false
     }
 

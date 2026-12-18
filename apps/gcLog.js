@@ -3,8 +3,6 @@ import fs from "node:fs"
 import GachaLog from "../model/gachaLog.js"
 import ExportLog from "../model/exportLog.js"
 
-const _path = process.cwd() + "/plugins/genshin"
-
 export class gcLog extends plugin {
   /**
    * 注册抽卡记录、统计和存档管理命令。
@@ -34,12 +32,8 @@ export class gcLog extends plugin {
           fnc: "exportLog",
         },
         {
-          reg: "^#?(记录帮助|抽卡帮助)$",
+          reg: "^#?(记录帮助|抽卡帮助|安卓帮助|苹果帮助|电脑帮助|pc帮助|ios帮助)$",
           fnc: "help",
-        },
-        {
-          reg: "^#?(安卓|苹果|电脑|pc|ios)帮助$",
-          fnc: "helpPort",
         },
         {
           // #设置全量更新抽卡记录
@@ -49,7 +43,6 @@ export class gcLog extends plugin {
       ],
     })
 
-    this.androidUrl = "https://docs.qq.com/doc/DUWpYaXlvSklmVXlX"
     Object.defineProperty(this, "button", {
       get() {
         this.prefix = this.e?.isSr ? "*" : "#"
@@ -162,27 +155,12 @@ export class gcLog extends plugin {
     if (this.e.isGroup) this.reply("已收到文件，请撤回", false, { at: true })
   }
 
-  help() {
-    this.e.reply([
-      segment.image(`file://${_path}/resources/logHelp/记录帮助.png`),
-      segment.button([
-        { text: "电脑", callback: "#电脑帮助" },
-        { text: "安卓", callback: "#安卓帮助" },
-        { text: "苹果", callback: "#苹果帮助" },
-      ]),
-    ])
-  }
-
-  helpPort() {
-    let msg = this.e.msg.replace(/#|帮助/g, "")
-
-    if (["电脑", "pc"].includes(msg)) {
-      this.e.reply(segment.image(`file://${_path}/resources/logHelp/记录帮助-电脑.png`))
-    } else if (["安卓"].includes(msg)) {
-      this.e.reply(`安卓抽卡记录获取教程：${this.androidUrl}`)
-    } else if (["苹果", "ios"].includes(msg)) {
-      this.e.reply(segment.image(`file://${_path}/resources/logHelp/记录帮助-苹果.png`))
-    }
+  /**
+   * 回复抽卡记录获取方式。
+   * @returns {Promise<unknown>} 消息发送结果
+   */
+  async help() {
+    return this.e.reply(await GachaLog.loginTip(this.e))
   }
 
   async setFetchFullLog() {

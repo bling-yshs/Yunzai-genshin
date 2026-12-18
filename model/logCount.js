@@ -84,18 +84,16 @@ export default class LogCount extends base {
     return { list: logJson, ids }
   }
 
-  /** #抽卡统计 */
+  /**
+   * 读取抽卡记录并生成分期统计。
+   * @returns {Promise<object|false>} 统计数据或 false
+   */
   async count() {
     /** 卡池 */
     this.getPool()
 
     /** 判断uid */
-    await this.getUid()
-
-    if (!this.uid) {
-      await this.e.reply("当前绑定uid暂无抽卡记录")
-      return false
-    }
+    if (!(await this.getUid())) return false
 
     /** 统计计算记录 */
     let data = this.analyseHistory()
@@ -155,20 +153,15 @@ export default class LogCount extends base {
     }
   }
 
+  /**
+   * 查找可用的抽卡存档，缺少存档时提示获取方式。
+   * @returns {Promise<string|number|false>} 游戏 UID 或 false
+   */
   async getUid() {
-    if (!fs.existsSync(this.path)) {
-      this.e.reply(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, {
-        at: true,
-      })
-      return false
-    }
-
-    let logs = fs.readdirSync(this.path)
-
+    const logs = fs.existsSync(this.path) ? fs.readdirSync(this.path) : []
     if (lodash.isEmpty(logs)) {
-      this.e.reply(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, {
-        at: true,
-      })
+      const tip = await GachaLog.loginTip(this.e)
+      await this.e.reply(`暂无抽卡记录\n${tip}`, false, { at: true })
       return false
     }
 
@@ -201,6 +194,7 @@ export default class LogCount extends base {
       })
     }
     if (uidArr.length <= 0) {
+      await this.e.reply(`暂无抽卡记录\n${await GachaLog.loginTip(this.e)}`, false, { at: true })
       return false
     }
 
