@@ -1,12 +1,15 @@
 import plugin from "../../../lib/plugins/plugin.js"
 import fs from "node:fs"
 import GachaLog from "../model/gachaLog.js"
-import LogCount from "../model/logCount.js"
 import ExportLog from "../model/exportLog.js"
 
 const _path = process.cwd() + "/plugins/genshin"
 
 export class gcLog extends plugin {
+  /**
+   * 注册抽卡记录、统计和存档管理命令。
+   * @returns {gcLog} 抽卡记录插件实例
+   */
   constructor() {
     super({
       name: "抽卡记录",
@@ -23,7 +26,7 @@ export class gcLog extends plugin {
           fnc: "logJson",
         },
         {
-          reg: "^#?(原神|星铁)?(全部)?(抽卡|抽奖|角色|角色联动|武器|武器联动|集录|常驻|up|新手|光锥|光锥联动|全部)池*(记录|祈愿|分析)$",
+          reg: "^#?(原神|星铁)?(全部)?(抽卡|抽奖|角色|角色联动|武器|武器联动|集录|常驻|up|新手|光锥|光锥联动|全部)池*(记录|祈愿|分析|统计)$",
           fnc: "getLog",
         },
         {
@@ -37,10 +40,6 @@ export class gcLog extends plugin {
         {
           reg: "^#?(安卓|苹果|电脑|pc|ios)帮助$",
           fnc: "helpPort",
-        },
-        {
-          reg: "^#?(原神|星铁)?(抽卡|抽奖|角色|武器|集录|常驻|up|新手|光锥)池*统计$",
-          fnc: "logCount",
         },
         {
           // #设置全量更新抽卡记录
@@ -100,26 +99,28 @@ export class gcLog extends plugin {
     }
   }
 
-  /** 抽卡记录链接 */
+  /**
+   * 导入抽卡链接后展示全部卡池。
+   * @returns {Promise<void>} 完成图片和群聊撤回提示发送
+   */
   async logUrl() {
     let data = await new GachaLog(this.e).logUrl()
     if (!data) return
 
-    await this.renderImg("genshin", `html/gacha/gacha-log`, data)
+    await this.renderImg("genshin", "html/gacha/gacha-all-log", data)
 
     if (this.e.isGroup) this.e.reply("已收到链接，请撤回", false, { at: true })
   }
 
-  /** #抽卡记录 */
+  /**
+   * 显示指定卡池或全部卡池的记录和统计。
+   * @returns {Promise<void>} 完成查询和回复
+   */
   async getLog() {
-    this.e.isAll = !!this.e.msg.includes("全部")
-    let data = await new GachaLog(this.e).getLogData()
+    const data = await new GachaLog(this.e).getLogData()
     if (!data) return
-    let name = `html/gacha/gacha-log`
-    if (this.e.isAll) {
-      name = `html/gacha/gacha-all-log`
-    }
-    this.reply([await this.renderImg("genshin", name, data, { retType: "base64" }), this.button])
+    const image = await this.renderImg("genshin", "html/gacha/gacha-all-log", data, { retType: "base64" })
+    await this.reply([image, this.button])
   }
 
   /** 导出记录 */
@@ -182,16 +183,6 @@ export class gcLog extends plugin {
     } else if (["苹果", "ios"].includes(msg)) {
       this.e.reply(segment.image(`file://${_path}/resources/logHelp/记录帮助-苹果.png`))
     }
-  }
-
-  async logCount() {
-    let data = await new LogCount(this.e).count()
-    if (!data) return
-
-    this.reply([
-      await this.renderImg("genshin", `html/gacha/log-count`, data, { retType: "base64" }),
-      this.button,
-    ])
   }
 
   async setFetchFullLog() {

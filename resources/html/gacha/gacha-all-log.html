@@ -1,71 +1,96 @@
-{{extend genshinLayout}}
-
-{{block 'css'}}
-<link rel="stylesheet" type="text/css" href="{{_res_path}}html/gacha/gacha-log.css"/>
-<link rel="stylesheet" type="text/css" href="{{_res_path}}html/gacha/gacha-all-log.css"/>
-<style>
-  .container {
-    width: 1200px;
-  }
-</style>
-{{/block}}
-
-{{block 'main'}}
-{{each data log}}
-<div class="info_box">
-  <div class="head_box">
-    <div class="id_text">
-      ID: {{log.uid}}
-    </div>
-    <h2 class="day_text">
-      {{log.allNum}}抽
-      <span class="label label_{{type}}">{{log.typeName}}池</span>
-    </h2>
-    {{if game === 'gs'}}
-    <img class="genshin_logo" src="{{pluResPath}}img/other/原神.png"/>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>{{title}}</title>
+  <link rel="stylesheet" href="{{_res_path}}html/gacha/gacha-all-log.css">
+  <style>
+    @font-face {
+      font-family: HY;
+      src: url("{{_miao_path}}common/font/HYWH-65W.ttf");
+    }
+  </style>
+</head>
+<body>
+<main id="container" class="{{if !overview}}solo{{/if}}">
+  <header>
+    <div class="orbit"></div>
+    <svg width="1000" height="340" fill="#ffe9a9">
+      <defs>
+        <path id="spark" d="M0 -14 Q1 -1 10 0Q1 1 0 14Q-1 1 -10 0Q-1 -1 0 -14"/>
+      </defs>
+      <use href="#spark" x="472" y="72"/>
+      <use href="#spark" x="942" y="116"/>
+      <use href="#spark" x="516" y="206"/>
+    </svg>
+    {{if game === 'sr'}}
+    <img class="art" src="{{_miao_path}}meta-sr/character/三月七/imgs/splash.webp">
+    <div class="kicker">✦　STAR RAIL　/　WARP HISTORY</div>
     {{else}}
-    <img class="starrail_logo" src="{{pluResPath}}/StarRail/img/other/logo.png"/>
+    <img class="art" src="{{_miao_path}}meta-gs/character/芙宁娜/imgs/splash.webp">
+    <div class="kicker">✦　GENSHIN　/　WISH HISTORY</div>
     {{/if}}
-  </div>
-  <div class="data_box">
-    <div class="tab_lable">数据总览</div>
-    {{each log.line val}}
-    <div class="data_line">
-      {{each val item}}
-      <div class="data_line_item">
-        <div class="num">{{item.num}}<span class="unit">{{item.unit}}</span></div>
-        <div class="lable">{{item.lable}}</div>
+    <div>
+      <h1>{{title}}</h1>
+      <div class="uid">UID　{{uid}}</div>
+    </div>
+    <div class="totals">
+      <span>总抽数<strong>{{total}}</strong></span>
+      <span>五星<strong>{{five}}</strong></span>
+      <span>四星<strong>{{four}}</strong></span>
+      <span>五星平均<strong>{{average}}</strong></span>
+    </div>
+  </header>
+  {{each data pool}}
+  <section class="pool-{{pool.type}}">
+    <h2>
+      <i>
+        <svg width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8" stroke-linejoin="round">
+          {{if pool.type === 301 || pool.type === 11 || pool.type === 21}}
+          <path d="M12 3a4 4 0 1 0 .01 0 M4 21a8 8 0 0 1 16 0Z"/>
+          {{else if pool.type === 302 || pool.type === 12 || pool.type === 22}}
+          <path d="M8 14L17 3l4-1-1 5L10 16M4 12l8 8M3 21l5-5"/>
+          {{else if pool.type === 200 || pool.type === 1}}
+          <path d="M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z"/>
+          {{else}}
+          <path d="M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"/>
+          {{/if}}
+        </svg>
+      </i>
+      {{pool.typeName}}池
+      <span>{{pool.start}}　—　{{pool.end}}</span>
+    </h2>
+    <div class="metrics">
+      {{each pool.metrics metric}}
+      <div class="cell"><b>{{metric[1]}}</b>{{metric[0]}}</div>
+      {{/each}}
+      <div class="cell">
+        当前垫抽<b>{{pool.noFiveNum}} / {{pool.limit}}</b>
+        <progress value="{{pool.noFiveNum}}" max="{{pool.limit}}"></progress>
       </div>
+    </div>
+    {{if pool.fiveLog.length}}
+    <h3>五星历史<small>由新到旧　·　单位为抽</small></h3>
+    <div class="grid">
+      {{each pool.fiveLog item}}
+      <figure class="{{item.tone}}">
+        {{if item.icon}}
+        <img src="{{_miao_path}}{{item.icon}}" alt="{{item.name}}">
+        {{else}}
+        <div class="missing">{{item.name}}</div>
+        {{/if}}
+        {{if item.isUp}}<em>UP</em>{{/if}}
+        <figcaption>
+          {{if !overview}}<label>{{item.name}}</label>{{/if}}
+          {{item.num}}{{if item.tone === 'alert'}} !{{/if}}
+        </figcaption>
+      </figure>
       {{/each}}
     </div>
-    {{/each}}
-    <div class="line_box">
-      <span class="line"></span>
-      <span class="text">五星历史 {{firstTime}} ~ {{lastTime}}</span>
-      <span class="line"></span>
-    </div>
-    <div class="card_list">
-      {{each log.fiveLog val}}
-      <div
-        class="item {{val.isNull?'isNull':''}} star5 {{val.num<=10?'gold': (val.num<log.max*0.5 ? 'good' : (val.num<log.max*0.83) ? 'normal': 'bad')}}">
-        {{ if val.isUp && typeName == '角色' }}
-        <span class="minimum">UP</span>
-        {{/if}}
-        {{ if val.isNull }}
-        <div class="role"></div>
-        <div class="num_name">{{val.num}}</div>
-        {{/if}}
-        {{ if !val.isNull }}
-        <span class="role_img" style="background-image:url({{_miao_path}}{{val.icon}})"></span>
-        <!-- <div class="num">{{val.num}}</div>-->
-        <div class="num_name {{val.num<=10?'gold': (val.num<log.max*0.5 ? 'good' : (val.num<log.max*0.83) ? 'normal': 'bad')}}">
-          {{val.num}}
-        </div>
-        {{/if}}
-      </div>
-      {{/each}}
-    </div>
-  </div>
-</div>
-{{/each}}
-{{/block}}
+    {{/if}}
+  </section>
+  {{/each}}
+  <footer>✦　 {{if game === 'sr'}}HONKAI: STAR RAIL　 /　 跃迁手记{{else}}GENSHIN IMPACT　 /　 祈愿手记{{/if}}　 ✦</footer>
+</main>
+</body>
+</html>

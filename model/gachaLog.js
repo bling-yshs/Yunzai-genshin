@@ -72,7 +72,13 @@ export default class GachaLog extends base {
     }
   }
 
-  async logUrl() {
+  /**
+   * 根据抽卡链接更新各卡池并生成统计数据。
+   * @param {object} [options] 更新选项
+   * @param {boolean} [options.quiet=false] 仅保留错误提示
+   * @returns {Promise<object|boolean|undefined>} 统计数据或无数据时的处理结果
+   */
+  async logUrl({ quiet = false } = {}) {
     let url = this.e.msg
 
     /** 处理url */
@@ -81,7 +87,7 @@ export default class GachaLog extends base {
 
     if (!(await this.checkUrl(param))) return
 
-    this.e.reply("链接发送成功，数据获取中……")
+    if (!quiet) this.e.reply("链接发送成功，数据获取中……")
 
     // 是否全量更新抽卡记录
     this.fetchFullLog = await this.isFetchFullLog()
@@ -93,8 +99,8 @@ export default class GachaLog extends base {
     for (let i in this.pool) {
       this.type = this.pool[i].type
       this.typeName = this.pool[i].typeName
-      let res = await this.updateLog()
-      if (res) {
+      let res = await this.updateLog(quiet)
+      if (!quiet && res) {
         tmpMsg += `[${this.typeName}]记录获取成功，更新${res.num}条\n`
       }
       if (i <= 1) await common.sleep(500)
@@ -103,10 +109,10 @@ export default class GachaLog extends base {
     MakeMsg.push(
       `\n抽卡记录更新完成，您还可回复\n【${this?.e?.isSr ? "*" : "#"}全部记录】统计全部抽卡数据\n【${this?.e?.isSr ? "*光锥" : "#武器"}记录】统计${this?.e?.isSr ? "星铁光锥" : "武器"}池数据\n【${this?.e?.isSr ? "*" : "#"}角色统计】按卡池统计数据\n【${this?.e?.isSr ? "*" : "#"}导出记录】导出记录数据`,
     )
-    await this.e.reply(MakeMsg)
+    if (!quiet) await this.e.reply(MakeMsg)
 
     if (this.fetchFullLog) {
-      await this.setFetchFullLog(false)
+      await this.setFetchFullLog(false, quiet)
     }
 
     this.isLogUrl = true
@@ -267,7 +273,13 @@ export default class GachaLog extends base {
     return await res.json()
   }
 
-  async setFetchFullLog(flag) {
+  /**
+   * 设置一次性全量更新开关。
+   * @param {boolean} flag 是否开启
+   * @param {boolean} [quiet=false] 是否省略自动关闭提示
+   * @returns {Promise<unknown>} 消息发送结果或静默关闭时的空值
+   */
+  async setFetchFullLog(flag, quiet = false) {
     const redisKey = `Yz:settings:fetchFullLog:${this.userId}`
     if (flag) {
       await redis.set(redisKey, 1, { EX: 600 })
@@ -276,7 +288,7 @@ export default class GachaLog extends base {
       )
     } else {
       await redis.del(redisKey)
-      return this.e.reply("已关闭全量更新抽卡记录")
+      if (!quiet) return this.e.reply("已关闭全量更新抽卡记录")
     }
   }
 
@@ -285,8 +297,12 @@ export default class GachaLog extends base {
     return !!(await redis.get(redisKey))
   }
 
-  /** 更新抽卡记录 */
-  async updateLog() {
+  /**
+   * 更新当前卡池的抽卡记录。
+   * @param {boolean} [quiet=false] 是否省略首次和全量更新提示
+   * @returns {Promise<{num: number}|false>} 更新条数，失败或无数据时返回 false
+   */
+  async updateLog(quiet = false) {
     /** 获取authkey */
     let authkey = await redis.get(`${this.urlKey}${this.uid}`)
     if (!authkey) return false
@@ -305,9 +321,9 @@ export default class GachaLog extends base {
 
     let logJson = this.readJson()
     /** 第一次获取增加提示 */
-    if (lodash.isEmpty(logJson.list) && this.type === 301) {
+    if (!quiet && lodash.isEmpty(logJson.list) && this.type === 301) {
       await this.e.reply(`开始获取${this.typeName}记录，首次获取数据较多，请耐心等待...`)
-    } else if (this.fetchFullLog && this.type === 301) {
+    } else if (!quiet && this.fetchFullLog && this.type === 301) {
       await this.e.reply(`开始获取${this.typeName}记录，全量更新获取数据较多，请耐心等待...`)
     }
 
@@ -438,295 +454,90 @@ export default class GachaLog extends base {
     fs.writeFileSync(`${file}${this.type}.json`, JSON.stringify(data, "", "\t"))
   }
 
-  /** #抽卡记录 */
-  async getLogData() {
-    /** 判断uid */
-    await this.getUid()
-    if (!this.uid) {
+  /**
+   * 读取指定账号的抽卡记录，按命令选择卡池并生成统一报表。
+   * @param {string|number} [localUid] 喵喵命令已选定的 UID，仅查询其本地存档
+   * @returns {Promise<object|false>} 渲染数据，缺少记录时返回 false
+   */
+  async getLogData(localUid) {
+    if (localUid) this.uid = localUid
+    else if (!this.uid && !(await this.getUid())) return false
+
+    const sr = this.e.isSr
+    const requested = this.isLogUrl ? null : this.e.msg.match(/角色联动|武器联动|光锥联动|角色|武器|集录|常驻|光锥|新手|up/i)
+    const overview = this.isLogUrl || this.e.isAll || !requested || this.e.msg.includes("全部")
+    const pools = [...this.pool]
+    if (!sr) pools.push({ type: 100, typeName: "新手" })
+    const name = requested?.[0].replace(/^up$/i, "角色").replace(/^武器/, sr ? "光锥" : "武器")
+    const data = []
+    let total = 0
+    let five = 0
+    let four = 0
+    let spent = 0
+    for (const { type, typeName } of pools) {
+      if (!overview && typeName !== name) continue
+      this.type = type
+      this.typeName = typeName
+      this.all = []
+      if (!this.isLogUrl && !localUid && type !== 100) await this.updateLog()
+      const { allNum, noFiveNum, fourNum, fiveLog } = this.analyse()
+      if (!allNum) continue
+
+      const limit = [302, 12, 22].includes(type) ? 80 : type === 2 ? 50 : type === 100 ? 20 : 90
+      const counts = []
+      const names = new Set()
+      let early = 0
+      for (const item of fiveLog) {
+        counts.push(item.num)
+        names.add(item.name)
+        if (item.num <= 30) early++
+        item.tone = item.num > limit ? "alert" : item.num <= 30 ? "early" : item.num > limit * 0.82 ? "late" : ""
+      }
+      let start = this.all[0].time
+      let end = start
+      for (const record of this.all) {
+        if (record.time < start) start = record.time
+        if (record.time > end) end = record.time
+      }
+      total += allNum
+      five += counts.length
+      four += fourNum
+      spent += allNum - noFiveNum
+      data.push({
+        type, typeName, limit, noFiveNum, fiveLog,
+        start: start.slice(0, 10),
+        end: end.slice(0, 10),
+        metrics: overview
+          ? [
+              ["总抽数", allNum.toLocaleString("en-US")],
+              ["五星", counts.length],
+              ["四星", fourNum],
+              ["五星平均", counts.length ? ((allNum - noFiveNum) / counts.length).toFixed(1) : "—"],
+            ]
+          : [
+              ["最欧抽数", counts.length ? Math.min(...counts) : "—"],
+              ["最非抽数", counts.length ? Math.max(...counts) : "—"],
+              ["30 抽内", early],
+              ["五星种类", names.size],
+            ],
+      })
+    }
+    if (!data.length) {
+      await this.e.reply(`暂无${overview ? "" : name + "池"}抽卡记录\n${sr ? "*" : "#"}记录帮助，查看配置说明`, false, { at: true })
       return false
     }
-    if (this.e?.isAll) {
-      return await this.getAllGcLogData()
-    } else {
-      return await this.getGcLogData()
+    return {
+      game: sr ? "sr" : "gs",
+      saveId: `${this.uid}-${overview ? "all" : data[0].type}`,
+      uid: this.uid,
+      overview,
+      title: overview ? (sr ? "跃迁总览" : "祈愿总览") : `${data[0].typeName}池记录`,
+      total: total.toLocaleString("en-US"),
+      five,
+      four,
+      average: five ? (spent / five).toFixed(1) : "—",
+      data,
     }
-  }
-
-  async getAllGcLogData() {
-    this.model = "gachaAllLog"
-    const poolList = [
-      "角色",
-      "角色联动",
-      this.e?.isSr ? "光锥" : "武器",
-      "光锥联动",
-      "集录",
-      "常驻",
-    ]
-    const logData = []
-    let fiveMaxNum = 0
-    const originalMsg = this.e.msg
-    for (let i of poolList) {
-      this.e.msg = i
-      this.all = []
-      let data = await this.getGcLogData()
-      if (!data || data.allNum === 0) {
-        continue
-      }
-      if (fiveMaxNum <= data.fiveLog.length) {
-        fiveMaxNum = data.fiveLog.length
-      }
-      data.max = i === "武器" || i === "光锥" ? 80 : 90
-      data.luckPercent = data.luckPercent || 0
-      data.luckRating =
-        data.luckPercent >= 85
-          ? "极欧"
-          : data.luckPercent >= 70
-            ? "很欧"
-            : data.luckPercent >= 55
-              ? "偏欧"
-              : data.luckPercent >= 40
-                ? "普通"
-                : "偏非"
-      data.luckTitle = `超过 ${data.luckPercent}% 旅行者`
-      data.luckImage = `html/gacha/imgs/luck/${data.luckPercent >= 92 ? 3 : data.luckPercent >= 80 ? 1 : data.luckPercent >= 68 ? 7 : data.luckPercent >= 55 ? 5 : data.luckPercent >= 42 ? 14 : data.luckPercent >= 30 ? 12 : data.luckPercent >= 18 ? 13 : 8}.jpg`
-      logData.push(data)
-    }
-    if (logData.length === 0) {
-      this.e.reply(`暂无抽卡记录\n${this.e?.isSr ? "*" : "#"}记录帮助，查看配置说明`, false, {
-        at: true,
-      })
-      return true
-    }
-    for (let i of logData) {
-      let diffNum = fiveMaxNum - i.fiveLog.length
-      if (diffNum > 0) {
-        i.fiveLog = i.fiveLog.concat(new Array(diffNum).fill({ isUp: false, isNull: true }))
-      }
-    }
-    const totalNum = logData.reduce((sum, pool) => sum + (Number(pool.allNum) || 0), 0)
-    // Cross-pool values are explicitly weighted estimates, never the first pool's values.
-    const fiveWeight = logData.reduce((sum, pool) => sum + (Number(pool.fiveNum) || 0), 0)
-    const validWeight = logData.reduce((sum, pool) => {
-      const fiveNum = Number(pool.fiveNum) || 0
-      const wai = Number(pool.wai) || 0
-      return sum + Math.max(fiveNum - wai, 0)
-    }, 0)
-    const noWaiWeight = logData.reduce((sum, pool) => {
-      const fiveNum = Number(pool.fiveNum) || 0
-      const wai = Number(pool.wai) || 0
-      const big = Number(pool.bigNum) || 0
-      return sum + Math.max(fiveNum - big, 0)
-    }, 0)
-    const combinedFiveAvg = fiveWeight
-      ? Math.round(
-          logData.reduce(
-            (sum, pool) => sum + (Number(pool.fiveAvg) || 0) * (Number(pool.fiveNum) || 0),
-            0,
-          ) / fiveWeight,
-        )
-      : 0
-    const combinedIsvalidNum = validWeight
-      ? Math.round(
-          logData.reduce(
-            (sum, pool) =>
-              sum +
-              (Number(pool.isvalidNum) || 0) *
-                Math.max((Number(pool.fiveNum) || 0) - (Number(pool.wai) || 0), 0),
-            0,
-          ) / validWeight,
-        )
-      : 0
-    const combinedNoWaiRate = noWaiWeight
-      ? (
-          logData.reduce(
-            (sum, pool) =>
-              sum +
-              (Number(pool.noWaiRate) || 0) *
-                Math.max((Number(pool.fiveNum) || 0) - (Number(pool.bigNum) || 0), 0),
-            0,
-          ) / noWaiWeight
-        ).toFixed(1)
-      : "0.0"
-    const combinedUsed = logData.reduce((sum, pool) => {
-      const up = pool.luckPercentSource === "up"
-      const num = up
-        ? Math.max((Number(pool.fiveNum) || 0) - (Number(pool.wai) || 0), 0)
-        : Number(pool.fiveNum) || 0
-      const avg = up ? Number(pool.isvalidNum) || 0 : Number(pool.fiveAvg) || 0
-      return sum + avg * num
-    }, 0)
-    const combinedNum = logData.reduce(
-      (sum, pool) =>
-        sum +
-        (pool.luckPercentSource === "up"
-          ? Math.max((Number(pool.fiveNum) || 0) - (Number(pool.wai) || 0), 0)
-          : Number(pool.fiveNum) || 0),
-      0,
-    )
-    const combinedLuckPercent =
-      combinedNum > 0
-        ? Math.round(
-            this.luckPercentOf(this.luckDist(this.luckModel(301), true), combinedNum, combinedUsed),
-          )
-        : 0
-    const combinedLuckRating =
-      combinedLuckPercent >= 85
-        ? "极欧"
-        : combinedLuckPercent >= 70
-          ? "很欧"
-          : combinedLuckPercent >= 55
-            ? "偏欧"
-            : combinedLuckPercent >= 40
-              ? "普通"
-              : "偏非"
-    const combinedLuckTitle = `超过 ${combinedLuckPercent}% 旅行者`
-    const combinedLuckImage = `html/gacha/imgs/luck/${combinedLuckPercent >= 92 ? 3 : combinedLuckPercent >= 80 ? 1 : combinedLuckPercent >= 68 ? 7 : combinedLuckPercent >= 55 ? 5 : combinedLuckPercent >= 42 ? 14 : combinedLuckPercent >= 30 ? 12 : combinedLuckPercent >= 18 ? 13 : 8}.jpg`
-    const splashRoot = path.join(
-      process.cwd(),
-      "plugins",
-      "miao-plugin",
-      "resources",
-      "meta-gs",
-      "character",
-    )
-    const splashNames = fs.existsSync(splashRoot)
-      ? fs
-          .readdirSync(splashRoot)
-          .filter(name => fs.existsSync(path.join(splashRoot, name, "imgs", "splash.webp")))
-      : []
-    const splashPath = splashNames.length
-      ? `meta-gs/character/${splashNames[Math.floor(Math.random() * splashNames.length)]}/imgs/splash.webp`
-      : ""
-    const data = {
-      ...logData[0],
-      data: logData,
-      poolNum: logData.length,
-      totalNum,
-      combinedFiveAvg,
-      combinedIsvalidNum,
-      combinedNoWaiRate,
-      combinedLuckPercent,
-      combinedLuckRating,
-      combinedLuckTitle,
-      combinedLuckImage,
-      splashPath,
-      luckPercent: combinedLuckPercent,
-      luckRating: combinedLuckRating,
-      luckTitle: combinedLuckTitle,
-      luckImage: combinedLuckImage,
-    }
-    this.e.msg = originalMsg
-    return data
-  }
-
-  async getGcLogData() {
-    /** 卡池 */
-    const { type, typeName } = this.getPool()
-    /** 更新记录 */
-    if (!this.isLogUrl) await this.updateLog()
-    /** 统计计算记录 */
-    let data = this.analyse()
-    data.type = type
-    data.typeName = typeName
-    /** 渲染数据 */
-    const analysed = data
-    const fiveAvg = Number(analysed.fiveAvg) || 0
-    const noWaiRate = Math.max(0, Math.min(100, Number(analysed.noWaiRate) || 0))
-    data = this.randData(data)
-    const model = this.luckModel(type)
-    const upNum = Math.max((Number(analysed.fiveNum) || 0) - (Number(analysed.wai) || 0), 0)
-    const useUp = model.upRate > 0 && upNum > 0
-    const luckRaw = useUp
-      ? this.luckPercentOf(
-          this.luckDist(model, true),
-          upNum,
-          (Number(analysed.isvalidNum) || 0) * upNum,
-        )
-      : this.luckPercentOf(
-          this.luckDist(model, false),
-          Number(analysed.fiveNum) || 0,
-          fiveAvg * (Number(analysed.fiveNum) || 0),
-        )
-    const luckPercent = luckRaw === false ? 0 : Math.round(luckRaw)
-    data.luckPercentSource = useUp ? "up" : "five"
-    data.luckPercent = luckPercent
-    data.luckRating =
-      luckPercent >= 85
-        ? "极欧"
-        : luckPercent >= 70
-          ? "很欧"
-          : luckPercent >= 55
-            ? "偏欧"
-            : luckPercent >= 40
-              ? "普通"
-              : "偏非"
-    data.luckTitle = `超过 ${luckPercent}% 旅行者`
-    data.luckImage = `html/gacha/imgs/luck/${luckPercent >= 92 ? 3 : luckPercent >= 80 ? 1 : luckPercent >= 68 ? 7 : luckPercent >= 55 ? 5 : luckPercent >= 42 ? 14 : luckPercent >= 30 ? 12 : luckPercent >= 18 ? 13 : 8}.jpg`
-    data.type = type
-    data.typeName = typeName
-    data.allNum = Number(data.allNum) || 0
-    data.fiveAvg = fiveAvg
-    data.noWaiRate = noWaiRate.toFixed(1)
-    data.fiveNum = Number(analysed.fiveNum) || 0
-    data.isvalidNum = Number(analysed.isvalidNum) || 0
-    data.wai = Number(analysed.wai) || 0
-    data.bigNum = Number(analysed.bigNum) || 0
-    data.luckPercent = luckPercent
-    data.luckRating = data.luckRating || "普通"
-    data.luckTitle = data.luckTitle || `超过 ${luckPercent}% 旅行者`
-    data.luckImage =
-      data.luckImage ||
-      `html/gacha/imgs/luck/${luckPercent >= 92 ? 3 : luckPercent >= 80 ? 1 : luckPercent >= 68 ? 7 : luckPercent >= 55 ? 5 : luckPercent >= 42 ? 14 : luckPercent >= 30 ? 12 : luckPercent >= 18 ? 13 : 8}.jpg`
-    data.firstTime = data.firstTime || "暂无"
-    data.lastTime = data.lastTime || "暂无"
-    return data
-  }
-
-  getPool() {
-    let msg = this.e.msg.replace(/#|抽卡|记录|祈愿|分析|池|原神|星铁|崩坏星穹铁道|铁道/g, "")
-    let type = this.e.isSr ? 11 : 301
-    let typeName = "角色"
-    switch (msg) {
-      case "up":
-      case "抽卡":
-      case "角色":
-      case "抽奖":
-        type = this.e.isSr ? 11 : 301
-        typeName = "角色"
-        break
-      case "常驻":
-        type = this.e.isSr ? 1 : 200
-        typeName = "常驻"
-        break
-      case "武器":
-        type = this.e.isSr ? 12 : 302
-        typeName = this.e.isSr ? "光锥" : "武器"
-        break
-      case "集录":
-        type = 500
-        typeName = "集录"
-        break
-      case "光锥":
-        type = 12
-        typeName = "光锥"
-        break
-      case "角色联动":
-        type = 21
-        typeName = "角色联动"
-        break
-      case "光锥联动":
-      case "武器联动":
-        type = 22
-        typeName = "光锥联动"
-        break
-      case "新手":
-        type = this.e.isSr ? 2 : 100
-        typeName = "新手"
-        break
-    }
-    this.type = type
-    this.typeName = typeName
-    return { type, typeName }
   }
 
   async getUid() {
@@ -1161,162 +972,6 @@ export default class GachaLog extends base {
       return false
     }
     return true
-  }
-
-  /** 渲染数据 */
-  randData(data) {
-    const type = data.type || this.type
-    const typeName = data.typeName || this.typeName
-    const max = type === 12 || type === 22 || type === 302 ? 80 : 90
-    let line = []
-    let weapon = this.e.isSr ? "光锥" : "武器"
-    //最非，最欧
-    let maxValue, minValue
-
-    if (data && data.fiveLog) {
-      const filteredFiveLog = data.fiveLog.filter(item => item.num !== 0)
-
-      if (filteredFiveLog.length > 0) {
-        maxValue = Math.max(...filteredFiveLog.map(item => item.num))
-        minValue = Math.min(...filteredFiveLog.map(item => item.num))
-      } else {
-        if (data.fiveLog[0]) {
-          maxValue = data.fiveLog[0]
-          minValue = data.fiveLog[0]
-        } else {
-          maxValue = 0
-          minValue = 0
-        }
-      }
-    } else {
-      maxValue = 0
-      minValue = 0
-    }
-
-    if ([301, 11, 21].includes(type)) {
-      line = [
-        [
-          { lable: "未出五星", num: data.noFiveNum, unit: "抽" },
-          { lable: "五星", num: data.fiveNum, unit: "个" },
-          { lable: "五星平均", num: data.fiveAvg, unit: "抽", color: data.fiveColor },
-          { lable: "小保底不歪", num: data.noWaiRate + "%", unit: "" },
-          { lable: "最非", num: maxValue, unit: "抽" },
-        ],
-        [
-          { lable: "未出四星", num: data.noFourNum, unit: "抽" },
-          { lable: "五星常驻", num: data.wai, unit: "个" },
-          { lable: "UP平均", num: data.isvalidNum, unit: "抽" },
-          { lable: `UP花费${this?.e?.isSr ? "星琼" : "原石"}`, num: data.upYs, unit: "" },
-          { lable: "最欧", num: minValue, unit: "抽" },
-        ],
-      ]
-    }
-    // 常驻池
-    if ([200, 1].includes(type)) {
-      line = [
-        [
-          { lable: "未出五星", num: data.noFiveNum, unit: "抽" },
-          { lable: "五星", num: data.fiveNum, unit: "个" },
-          { lable: "五星平均", num: data.fiveAvg, unit: "抽", color: data.fiveColor },
-          { lable: `五星${weapon}`, num: data.weaponNum, unit: "个" },
-          { lable: "最非", num: maxValue, unit: "抽" },
-        ],
-        [
-          { lable: "未出四星", num: data.noFourNum, unit: "抽" },
-          { lable: "四星", num: data.fourNum, unit: "个" },
-          { lable: "四星平均", num: data.fourAvg, unit: "抽" },
-          { lable: "四星最多", num: data.maxFour.num, unit: data.maxFour.name.slice(0, 4) },
-          { lable: "最欧", num: minValue, unit: "抽" },
-        ],
-      ]
-    }
-    // 武器池
-    if ([302, 12, 22].includes(type)) {
-      line = [
-        [
-          { lable: "未出五星", num: data.noFiveNum, unit: "抽" },
-          { lable: "五星", num: data.fiveNum, unit: "个" },
-          { lable: "五星平均", num: data.fiveAvg, unit: "抽", color: data.fiveColor },
-          { lable: `四星${weapon}`, num: data.weaponFourNum, unit: "个" },
-          { lable: "最非", num: maxValue, unit: "抽" },
-        ],
-        [
-          { lable: "未出四星", num: data.noFourNum, unit: "抽" },
-          { lable: "四星", num: data.fourNum, unit: "个" },
-          { lable: "四星平均", num: data.fourAvg, unit: "抽" },
-          { lable: "四星最多", num: data.maxFour.num, unit: data.maxFour.name.slice(0, 4) },
-          { lable: "最欧", num: minValue, unit: "抽" },
-        ],
-      ]
-    }
-    // 集录池
-    if ([500].includes(type)) {
-      line = [
-        [
-          { lable: "未出五星", num: data.noFiveNum, unit: "抽" },
-          { lable: "五星", num: data.fiveNum, unit: "个" },
-          { lable: "五星平均", num: data.fiveAvg, unit: "抽", color: data.fiveColor },
-          { lable: `四星${weapon}`, num: data.weaponFourNum, unit: "个" },
-          { lable: "最非", num: maxValue, unit: "抽" },
-        ],
-        [
-          { lable: "未出四星", num: data.noFourNum, unit: "抽" },
-          { lable: "四星", num: data.fourNum, unit: "个" },
-          { lable: "四星平均", num: data.fourAvg, unit: "抽" },
-          { lable: "四星最多", num: data.maxFour.num, unit: data.maxFour.name.slice(0, 4) },
-          { lable: "最欧", num: minValue, unit: "抽" },
-        ],
-      ]
-    }
-    // 新手池
-    if ([100, 2].includes(type)) {
-      line = [
-        [
-          { lable: "未出五星", num: data.noFiveNum, unit: "抽" },
-          { lable: "五星", num: data.fiveNum, unit: "个" },
-          { lable: "五星平均", num: data.fiveAvg, unit: "抽", color: data.fiveColor },
-          { lable: `五星${weapon}`, num: data.weaponNum, unit: "个" },
-          { lable: "最非", num: maxValue, unit: "抽" },
-        ],
-        [
-          { lable: "未出四星", num: data.noFourNum, unit: "抽" },
-          { lable: "四星", num: data.fourNum, unit: "个" },
-          { lable: "四星平均", num: data.fourAvg, unit: "抽" },
-          { lable: "四星最多", num: data.maxFour.num, unit: data.maxFour.name.slice(0, 4) },
-          { lable: "最欧", num: minValue, unit: "抽" },
-        ],
-      ]
-    }
-    let hasMore = false
-    // if (this.e.isGroup && data.fiveLog.length > 48) {
-    //   data.fiveLog = data.fiveLog.slice(0, 48)
-    //   hasMore = true
-    // }
-
-    return {
-      ...this.screenData,
-      saveId: this.uid,
-      uid: this.uid,
-      type,
-      typeName,
-      allNum: data.allNum,
-      firstTime: data.firstTime,
-      lastTime: data.lastTime,
-      fiveLog: data.fiveLog,
-      fiveNum: data.fiveNum,
-      fiveAvg: data.fiveAvg,
-      isvalidNum: data.isvalidNum,
-      noWaiRate: data.noWaiRate,
-      wai: data.wai,
-      bigNum: data.bigNum,
-      luckPercent: data.luckPercent,
-      luckRating: data.luckRating,
-      luckTitle: data.luckTitle,
-      luckImage: data.luckImage,
-      line,
-      hasMore,
-      max,
-    }
   }
 
   getServer() {
