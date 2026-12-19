@@ -1,60 +1,142 @@
-name: 自动同步上游仓库
+name: 🔄 同步上游仓库 (Sync Upstream)
 
 on:
-  # 每天北京时间 22:16 自动运行
   schedule:
     - cron: '16 22 * * *'
       timezone: 'Asia/Shanghai'
-
-  # 允许在 Actions 页面手动运行
   workflow_dispatch:
 
 permissions:
   contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
 
 jobs:
   sync:
-    runs-on: ubuntu-latest
+    name: 🔀 合并上游更新 (Merge Upstream Changes)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PR_BRANCH: sync/upstream-main
+      MAIL_CONFIGURED: ${{ secrets.MAIL_USERNAME != '' && secrets.MAIL_PASSWORD != '' }}
 
     steps:
-      - name: 第一步：检出 Fork 仓库代码
-        uses: actions/checkout@v4
+      - name: 检出 Fork 主分支 (Checkout Fork Master)
+        uses: actions/checkout@v7
         with:
+          ref: main
           fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
 
-      - name: 第二步：配置 Git 用户信息
+      - name: 合并上游并检查冲突 (Merge Upstream and Check Conflicts)
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
+          gh auth setup-git --hostname github.com --force
+          git fetch --no-tags https://github.com/TimeRainStarSky/Yunzai-genshin.git \
+            refs/heads/main:refs/remotes/upstream/main
 
-      - name: 第三步：合并上游到 main
+          if git -c merge.conflictStyle=diff3 merge --no-edit refs/remotes/upstream/main; then
+            git push origin HEAD:refs/heads/main
+            exit 0
+          fi
+
+          if ! git rev-parse --verify -q MERGE_HEAD || [[ -z "$(git ls-files -u)" ]]; then
+            echo "::error::Git 合并失败，未找到可供 Pi 处理的冲突。"
+            exit 1
+          fi
+
+          previous=$(git rev-parse -q --verify "refs/remotes/origin/$PR_BRANCH" || true)
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&head=$GITHUB_REPOSITORY_OWNER:$PR_BRANCH" | jq -r '.[0].number // empty')
+          if [[ -n "$previous" ]]; then
+            if [[ -n "$pr" && "$(git show -s --format=%P "$previous")" == "$(git rev-parse HEAD) $(git rev-parse MERGE_HEAD)" ]]; then
+              echo "本次冲突已有待审核的 [PR #$pr]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$pr)。" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if [[ "$(git show -s --format=%ae "$previous")" != 'github-actions[bot]@users.noreply.github.com' ||
+                  "$(git show -s --format=%s "$previous")" != 'merge: 同步上游 main 至 '* ]]; then
+              echo "::error::同步分支存在人工提交，已暂停更新。"
+              exit 1
+            fi
+          fi
+
+          # 使用合并前 Fork 中的脚本，避免执行上游带入的代码。
+          git show HEAD:.github/scripts/resolve-conflicts.mjs > "$RUNNER_TEMP/resolve-conflicts.mjs"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "conflicts=true" >> "$GITHUB_OUTPUT"
+
+      - name: 下载并校验 Pi Agent (Download and Verify Pi Agent)
+        if: steps.merge.outputs.conflicts == 'true'
+        working-directory: ${{ runner.temp }}
         run: |
-          set -e
+          curl -fsSL --retry 3 -o pi.tar.gz \
+            https://github.com/earendil-works/pi/releases/download/v0.85.1/pi-linux-x64.tar.gz
+          echo '494e498f47d74d21f40b3386f6a5e921a3d49531a169cab55bbdaca0ea1fe25a  pi.tar.gz' | sha256sum -c -
+          tar -xzf pi.tar.gz
 
-          if git remote get-url upstream >/dev/null 2>&1; then
-            git remote set-url upstream https://github.com/TimeRainStarSky/Yunzai-genshin.git
+      - name: 使用 Pi 处理并复核冲突 (Resolve and Review Conflicts with Pi)
+        if: steps.merge.outputs.conflicts == 'true'
+        timeout-minutes: 15
+        env:
+          PI_BASE_URL: ${{ secrets.PI_BASE_URL }}
+          PI_MODEL_ID: ${{ secrets.PI_MODEL_ID }}
+          PI_API_KEY: ${{ secrets.PI_API_KEY }}
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/pi-agent
+        run: |
+          : "${PI_BASE_URL:?请配置仓库密钥 PI_BASE_URL}"
+          : "${PI_MODEL_ID:?请配置仓库密钥 PI_MODEL_ID}"
+          : "${PI_API_KEY:?请配置仓库密钥 PI_API_KEY}"
+          umask 077
+          mkdir -p "$PI_CODING_AGENT_DIR"
+          jq -n '{
+            providers: {
+              sync: {
+                baseUrl: env.PI_BASE_URL,
+                api: "openai-completions",
+                apiKey: "$PI_API_KEY",
+                models: [{id: env.PI_MODEL_ID, input: ["text"]}]
+              }
+            }
+          }' > "$PI_CODING_AGENT_DIR/models.json"
+          node "$RUNNER_TEMP/resolve-conflicts.mjs"
+
+      - name: 提交合并结果并创建或更新 PR (Commit Merge and Create or Update PR)
+        if: steps.merge.outputs.conflicts == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.merge.outputs.previous }}
+          PR_NUMBER: ${{ steps.merge.outputs.pr }}
+        run: |
+          if [[ -n "$(git ls-files -u)" ]]; then
+            echo "::error::仍有未解决的冲突。"
+            exit 1
+          fi
+          upstream=$(git rev-parse --short MERGE_HEAD)
+          title="同步上游 main 至 $upstream（Pi 处理冲突）"
+          git commit -m "merge: $title"
+          # 仅刷新本工作流的 PR 分支，若处理期间有人推送则停止。
+          git push --force-with-lease="refs/heads/$PR_BRANCH:$PREVIOUS" origin "HEAD:refs/heads/$PR_BRANCH"
+
+          args=(--repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md")
+          if [[ -n "$PR_NUMBER" ]]; then
+            gh pr edit "$PR_NUMBER" "${args[@]}"
           else
-            git remote add upstream https://github.com/TimeRainStarSky/Yunzai-genshin.git
+            gh pr create --base main --head "$PR_BRANCH" "${args[@]}"
           fi
 
-          git fetch --prune --tags upstream
-
-          if git show-ref --verify --quiet refs/heads/main; then
-            git checkout main
-          else
-            git checkout -b main origin/main
-          fi
-
-          git pull --ff-only origin main
-          git merge --no-edit upstream/main
-
-          echo "合并成功，正在推送到你的仓库..."
-          git push origin main
-
-      - name: 第四步：若失败则发送邮件通知
-        if: failure()
-        uses: dawidd6/action-send-mail@v4
+      - name: 发送同步失败通知 (Send Sync Failure Notification)
+        if: failure() && env.MAIL_CONFIGURED == 'true'
+        uses: dawidd6/action-send-mail@v24
         with:
           server_address: smtp.qq.com
           server_port: 465
@@ -65,11 +147,6 @@ jobs:
           to: 377178599@qq.com
           from: GitHub Actions 通知 <${{ secrets.MAIL_USERNAME }}>
           body: |
-            你好，
+            仓库 ${{ github.repository }} 的上游同步失败，请查看合并、Pi 冲突处理或 PR 发布步骤的日志。
 
-            你的仓库（${{ github.repository }}）在自动同步上游仓库时失败了。
-
-            失败原因很可能是合并上游时遇到了代码冲突，需要你手动解决。
-
-            查看失败日志：
-            https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
