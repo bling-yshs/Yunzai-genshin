@@ -104,7 +104,13 @@ jobs:
                 baseUrl: env.PI_BASE_URL,
                 api: "openai-completions",
                 apiKey: "$PI_API_KEY",
-                models: [{id: env.PI_MODEL_ID, input: ["text"]}]
+                models: [{
+                  id: env.PI_MODEL_ID,
+                  input: ["text"],
+                  reasoning: true,
+                  thinkingLevelMap: {max: "max"},
+                  compat: {thinkingFormat: "deepseek", supportsReasoningEffort: true}
+                }]
               }
             }
           }' > "$PI_CODING_AGENT_DIR/models.json"
