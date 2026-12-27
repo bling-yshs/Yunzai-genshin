@@ -109,7 +109,7 @@ jobs:
                   input: ["text"],
                   reasoning: true,
                   thinkingLevelMap: {max: "max"},
-                  compat: {thinkingFormat: "deepseek", supportsReasoningEffort: true}
+                  compat: {thinkingFormat: "deepseek", supportsReasoningEffort: true, supportsDeveloperRole: false}
                 }]
               }
             }
