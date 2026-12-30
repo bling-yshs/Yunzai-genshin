@@ -248,6 +248,7 @@ jobs:
           done < "$RUNNER_TEMP/changed"
 
       - name: 提交合并结果并创建或更新 PR (Commit Merge and Create or Update PR)
+        id: publish
         if: steps.merge.outputs.conflicts == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -274,9 +275,11 @@ jobs:
           args=(--repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/pr-body.md")
           if [[ -n "$PR_NUMBER" ]]; then
             gh pr edit "$PR_NUMBER" "${args[@]}"
+            pr_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/pull/$PR_NUMBER"
           else
-            gh pr create --base main --head "$PR_BRANCH" "${args[@]}"
+            pr_url=$(gh pr create --base main --head "$PR_BRANCH" "${args[@]}")
           fi
+          echo "pr_url=$pr_url" >> "$GITHUB_OUTPUT"
 
       - name: 发送同步失败通知 (Send Sync Failure Notification)
         if: failure() && env.MAIL_CONFIGURED == 'true'
@@ -294,3 +297,21 @@ jobs:
             仓库 ${{ github.repository }} 的上游同步失败，请查看工作流日志。
 
             ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: 发送 PR 审核提醒 (Send PR Review Notification)
+        if: steps.publish.outputs.pr_url != '' && env.MAIL_CONFIGURED == 'true'
+        uses: dawidd6/action-send-mail@v25
+        with:
+          server_address: smtp.qq.com
+          server_port: 465
+          secure: true
+          username: ${{ secrets.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          subject: 【待审核】${{ github.event.repository.name }} 上游同步 PR 已${{ steps.merge.outputs.pr && '更新' || '创建' }}
+          to: 377178599@qq.com
+          from: GitHub Actions 通知 <${{ secrets.MAIL_USERNAME }}>
+          body: |
+            Pi 已处理 ${{ github.repository }} 的上游同步冲突，请审核合并结果。
+
+            查看 PR：${{ steps.publish.outputs.pr_url }}
+            工作流日志：${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
